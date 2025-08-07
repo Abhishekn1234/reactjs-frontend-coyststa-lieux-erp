@@ -1,42 +1,130 @@
-import React, { useState } from 'react';
-import { Bell, Menu, X } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { Bell, Menu, X, ChevronLeft, ChevronRight, Settings, LogOut } from 'lucide-react';
+import { useNavigate, useLocation } from 'react-router-dom';
+import axios from 'axios';
+
+const API_BASE_URL = 'http://localhost:8000';
 
 const Menubar = ({ 
-  userName = "John Doe", 
+  userData,  
   onMenuChange = () => {},
-  alertCount = 5 
+  alertCount = 5  
 }) => {
   const [activeMenu, setActiveMenu] = useState('Dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [isCollapsed, setIsCollapsed] = useState(true); // Start collapsed by default
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
 
-  const mainMenuItems = [
-    'Dashboard', 'POS', 'Inventory', 'Customers', 'Suppliers', 
-    'HR', 'CRM', 'Sales', 'Projects', 'Support', 'Reports'
+  console.log("Menu bar passed data", userData);
+  const user = userData?.user || {};
+  const userName = user.name || "Guest";
+  const userImage = user.image_url 
+    ? user.image_url 
+    : "https://via.placeholder.com/40";
+
+  const allMenuItems = [
+    'Dashboard', 'Business Settings', 'CRM', 'Inventory Grouping', 'Inventory Management', 
+    'Project Planning', 'Quotation Management', 'HRM', 'People', 'Task Management'
   ];
 
-  const secondaryMenuItems = [
-    'KPI', 'Intelligence', 'Marketing', 'Manufacturing', 'Logistics',
-    'Ecommerce', 'Company setup', 'Future-Business', 'Chatbot', 'Helpdesk'
-  ];
+  const allowedMenuItems = userData?.role?.menu_items || [];
+  const mainMenuItems = allMenuItems.filter(item => allowedMenuItems.includes(item));
+  const secondaryMenuItems = [];
+
+  // Set initial collapse state based on current path
+  useEffect(() => {
+    const pathParts = location.pathname.split('/');
+    const currentPage = pathParts[1] ? pathParts[1].replace(/-/g, ' ') : '';
+    const formattedPage = currentPage.split(' ')
+      .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+      .join(' ');
+    
+    // Expand if Dashboard, collapse otherwise
+    setIsCollapsed(formattedPage !== 'Dashboard');
+    
+    if (allMenuItems.includes(formattedPage)) {
+      setActiveMenu(formattedPage);
+    }
+  }, [location.pathname]);
 
   const handleMenuClick = (item) => {
-    console.log('clicked', item)
     setActiveMenu(item);
     setMobileMenuOpen(false);
-
-    // Convert item to lowercase path like /pos, /inventory
+    onMenuChange(item);
+    
+    // Collapse if not Dashboard, expand if Dashboard
+    setIsCollapsed(item !== 'Dashboard');
+    
     const path = `/${item.toLowerCase().replace(/\s+/g, '-')}`;
-
-    // Optional: check for user access control
-    // if (!hasAccessTo(item)) {
-    //   return alert("This module is not available in your plan.");
-    // }
-
     navigate(path);
   };
 
+  const handleUserAction = async (action) => {
+    if (action === 'profile') {
+      setUserMenuOpen(false);
+      navigate('/profile');
+    } else if (action === 'logout') {
+      setShowLogoutConfirm(true);
+    }
+  };
+
+  const confirmLogout = async () => {
+    setShowLogoutConfirm(false);
+    setUserMenuOpen(false);
+    
+    try {
+      const token = localStorage.getItem('access_token');
+      if (!token) {
+        console.warn('No access token found');
+        navigate('/');
+        return;
+      }
+
+      const response = await axios.post(
+        `${API_BASE_URL}/api/v1/logout`,
+        {},
+        {
+          headers: { 
+            'Authorization': `Bearer ${token}`,
+            'Accept': 'application/json',
+          },
+          withCredentials: true,
+        }
+      );
+
+      if (response.status === 200) {
+        localStorage.removeItem('access_token');
+        localStorage.removeItem('user');
+        localStorage.removeItem('token_expiry');
+        navigate('/');
+      } else {
+        throw new Error('Logout not confirmed by server');
+      }
+      
+    } catch (error) {
+      console.error('Logout failed:', {
+        error: error.response?.data || error.message,
+        status: error.response?.status,
+      });
+      
+      if (error.response?.status === 401) {
+        localStorage.removeItem('access_token');
+      }
+      
+      alert(`Logout failed: ${error.response?.data?.message || 'Please try again'}`);
+    }
+  };
+
+  const cancelLogout = () => {
+    setShowLogoutConfirm(false);
+  };
+
+  const toggleCollapse = () => {
+    setIsCollapsed(!isCollapsed);
+  };
 
   const MenuButton = ({ item, isActive, onClick }) => (
     <button
@@ -46,59 +134,201 @@ const Menubar = ({
           ? 'bg-[rgba(255,255,255,0.25)] text-white shadow-sm'
           : 'bg-[rgba(255,255,255,0.15)] text-white text-opacity-90 hover:bg-[rgba(255,255,255,0.20)]'
       }`}
+      style={{ pointerEvents: 'auto', zIndex: 10 }}
     >
       {item}
     </button>
   );
 
   return (
-    <nav style={{ backgroundColor: '#3c5989' }} className="text-white shadow-lg py-2">
-      {/* Top Bar */}
-      <div className="hidden lg:flex items-start justify-between px-6 pt-4 pb-2">
-        {/* Left: Logo + Welcome */}
-        <div className="flex flex-col w-60">
-          <h1 className="text-xl font-bold">Enterprise ERP</h1>
-          <p className="text-sm text-white text-opacity-70">Business Management System</p>
-          <div className="mt-2 bg-[rgba(255,255,255,0.25)] px-3 py-2 rounded-lg font-medium text-sm text-white shadow-sm w-fit">
-            Welcome, {userName}
-          </div>
-        </div>
-
-        {/* Center: Main + Secondary Menus */}
-        <div className="flex-1 flex flex-col items-center space-y-2">
-          <div className="flex flex-wrap justify-center gap-2">
-            {mainMenuItems.map((item) => (
+    <nav style={{ backgroundColor: '#3c5989' }} className="text-white shadow-lg">
+      {/* Desktop View */}
+      <div className="hidden lg:flex items-start justify-between px-6 pt-2 pb-1 w-full">
+        {isCollapsed ? (
+          <div className="flex items-center justify-between w-full">
+            <div className="flex items-center space-x-4">
               <MenuButton
-                key={item}
-                item={item}
-                isActive={activeMenu === item}
+                item={activeMenu}
+                isActive={true}
                 onClick={handleMenuClick}
               />
-            ))}
-          </div>
-          <div className="flex flex-wrap justify-center gap-2">
-            {secondaryMenuItems.map((item) => (
-              <MenuButton
-                key={item}
-                item={item}
-                isActive={activeMenu === item}
-                onClick={handleMenuClick}
-              />
-            ))}
-          </div>
-        </div>
-
-        {/* Right: Alerts */}
-        <div className="flex items-center justify-end w-60">
-          <button className="relative bg-red-500 hover:bg-red-600 px-4 py-2 rounded-full transition-transform duration-200 transform hover:scale-105 shadow-md group will-change-transform">
-            <div className="flex items-center space-x-2">
-              <Bell className="w-4 h-4" />
-              <span className="text-sm font-medium">Alerts ({alertCount})</span>
             </div>
-            <span className="absolute inset-0 rounded-full bg-red-400 opacity-0 group-hover:opacity-100 
-                            animate-ping duration-1000 group-hover:duration-1000"></span>
-          </button>
-        </div>
+            <div className="flex items-center space-x-4">
+              <button
+                onClick={toggleCollapse}
+                className="p-2 rounded-lg bg-[rgba(255,255,255,0.15)] text-white text-opacity-90 hover:bg-[rgba(255,255,255,0.20)]"
+                style={{ pointerEvents: 'auto', zIndex: 20 }}
+                title="Expand Menu"
+              >
+                <ChevronRight className="w-5 h-5" />
+              </button>
+              <div className="relative">
+                <button
+                  onClick={() => setUserMenuOpen(!userMenuOpen)}
+                  className="flex items-center space-x-2 px-3 py-2 rounded-lg bg-[rgba(255,255,255,0.15)] text-white text-opacity-90 hover:bg-[rgba(255,255,255,0.20)]"
+                  style={{ pointerEvents: 'auto', zIndex: 10 }}
+                >
+                  <img
+                    src={userImage}
+                    alt="User"
+                    className="w-6 h-6 rounded-full"
+                  />
+                  <span className="text-sm font-medium">{userName}</span>
+                </button>
+                {userMenuOpen && (
+                  <div className="absolute right-0 mt-2 w-48 bg-white rounded-lg shadow-lg py-1 text-gray-800 z-20">
+                    <button
+                      onClick={() => handleUserAction('profile')}
+                      className="flex items-center w-full px-4 py-2 text-sm hover:bg-gray-100"
+                    >
+                      <Settings className="w-4 h-4 mr-2" />
+                      Profile Settings
+                    </button>
+                    <button
+                      onClick={() => handleUserAction('logout')}
+                      className="flex items-center w-full px-4 py-2 text-sm hover:bg-gray-100"
+                    >
+                      <LogOut className="w-4 h-4 mr-2" />
+                      Logout
+                    </button>
+                    {showLogoutConfirm && (
+                      <div className="px-4 py-2 text-sm text-gray-800 border-t border-gray-200">
+                        <p className="mb-2">Are you sure you want to logout?</p>
+                        <div className="flex justify-end space-x-2">
+                          <button
+                            onClick={cancelLogout}
+                            className="px-3 py-1 text-sm text-gray-600 hover:bg-gray-100 rounded"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            onClick={confirmLogout}
+                            className="px-3 py-1 text-sm text-white bg-red-500 hover:bg-red-600 rounded"
+                          >
+                            Confirm
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+              <button
+                className="relative bg-red-500 hover:bg-red-600 px-4 py-2 rounded-full transition-transform duration-200 transform hover:scale-105 shadow-md group"
+                style={{ pointerEvents: 'auto', zIndex: 10 }}
+              >
+                <div className="flex items-center space-x-2">
+                  <Bell className="w-4 h-4" />
+                  <span className="text-sm font-medium">Alerts ({alertCount})</span>
+                </div>
+                <span className="absolute inset-0 rounded-full bg-red-400 opacity-0 group-hover:opacity-100 animate-ping duration-1000"></span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-start justify-between w-full">
+            <div className="flex flex-col w-70">
+              <h1 className="text-xl font-bold">Enterprise ERP</h1>
+              <p className="text-sm text-white text-opacity-70">Business Management System</p>
+              {/* <div className="mt-2 bg-[rgba(255,255,255,0.25)] px-3 py-2 rounded-lg font-medium text-sm text-white shadow-sm w-fit">
+                Welcome, {userName}
+              </div> */}
+            </div>
+            <div className="flex-1 flex flex-col items-center space-y-2">
+              <div className="flex flex-wrap justify-center gap-2">
+                {mainMenuItems.map((item) => (
+                  <MenuButton
+                    key={item}
+                    item={item}
+                    isActive={activeMenu === item}
+                    onClick={handleMenuClick}
+                  />
+                ))}
+              </div>
+              <div className="flex flex-wrap justify-center gap-2">
+                {secondaryMenuItems.map((item) => (
+                  <MenuButton
+                    key={item}
+                    item={item}
+                    isActive={activeMenu === item}
+                    onClick={handleMenuClick}
+                  />
+                ))}
+              </div>
+            </div>
+            <div className="flex items-center justify-end w-60 space-x-2 ml-2">
+              <button
+                onClick={toggleCollapse}
+                className="p-2 rounded-lg bg-[rgba(255,255,255,0.15)] text-white text-opacity-90 hover:bg-[rgba(255,255,255,0.20)]"
+                style={{ pointerEvents: 'auto', zIndex: 20 }}
+                title="Collapse Menu"
+              >
+                <ChevronLeft className="w-5 h-5" />
+              </button>
+              <div className="relative">
+                <button
+                  onClick={() => setUserMenuOpen(!userMenuOpen)}
+                  className="flex items-center space-x-2 px-3 py-2 rounded-lg bg-[rgba(255,255,255,0.15)] text-white text-opacity-90 hover:bg-[rgba(255,255,255,0.20)]"
+                  style={{ pointerEvents: 'auto', zIndex: 10 }}
+                >
+                  <img
+                    src={userImage}
+                    alt="User"
+                    className="w-6 h-6 rounded-full"
+                  />
+                  {/* <span className="text-sm font-medium">{userName}</span> */}
+                </button>
+                {userMenuOpen && (
+                  <div className="absolute right-0 mt-2 w-48 bg-white rounded-lg shadow-lg py-1 text-gray-800 z-20">
+                    <button
+                      onClick={() => handleUserAction('profile')}
+                      className="flex items-center w-full px-4 py-2 text-sm hover:bg-gray-100"
+                    >
+                      <Settings className="w-4 h-4 mr-2" />
+                      Profile Settings
+                    </button>
+                    <button
+                      onClick={() => handleUserAction('logout')}
+                      className="flex items-center w-full px-4 py-2 text-sm hover:bg-gray-100"
+                    >
+                      <LogOut className="w-4 h-4 mr-2" />
+                      Logout
+                    </button>
+                    {showLogoutConfirm && (
+                      <div className="px-4 py-2 text-sm text-gray-800 border-t border-gray-200">
+                        <p className="mb-2">Are you sure you want to logout?</p>
+                        <div className="flex justify-end space-x-2">
+                          <button
+                            onClick={cancelLogout}
+                            className="px-3 py-1 text-sm text-gray-600 hover:bg-gray-100 rounded"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            onClick={confirmLogout}
+                            className="px-3 py-1 text-sm text-white bg-red-500 hover:bg-red-600 rounded"
+                          >
+                            Confirm
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+              <button
+                className="relative bg-red-500 hover:bg-red-600 px-4 py-2 rounded-full transition-transform duration-200 transform hover:scale-105 shadow-md group"
+                style={{ pointerEvents: 'auto', zIndex: 10 }}
+              >
+                <div className="flex items-center space-x-2">
+                  <Bell className="w-4 h-4" />
+                  <span className="text-sm font-medium">({alertCount})</span>
+                </div>
+                <span className="absolute inset-0 rounded-full bg-red-400 opacity-0 group-hover:opacity-100 animate-ping duration-1000"></span>
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Mobile View */}
@@ -106,8 +336,9 @@ const Menubar = ({
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-4">
             <button 
-              className="text-white"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              className="text-white"
+              style={{ pointerEvents: 'auto', zIndex: 20 }}
             >
               {mobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
             </button>
@@ -116,48 +347,115 @@ const Menubar = ({
               <p className="text-xs text-white text-opacity-70">Business Management System</p>
             </div>
           </div>
-          <div>
-            <button className="relative bg-red-500 hover:bg-red-600 px-3 py-1 rounded-full transition-transform duration-200 transform hover:scale-105 shadow-md group">
+          <div className="flex items-center space-x-2">
+            <div className="relative">
+              <button
+                onClick={() => setUserMenuOpen(!userMenuOpen)}
+                className="flex items-center"
+                style={{ pointerEvents: 'auto', zIndex: 10 }}
+              >
+                <img
+                  src={userImage}
+                  alt="User"
+                  className="w-6 h-6 rounded-full"
+                />
+              </button>
+              {userMenuOpen && (
+                <div className="absolute right-0 mt-2 w-48 bg-white rounded-lg shadow-lg py-1 text-gray-800 z-20">
+                  <div className="px-4 py-2 text-sm font-medium border-b">{userName}</div>
+                  <button
+                    onClick={() => handleUserAction('profile')}
+                    className="flex items-center w-full px-4 py-2 text-sm hover:bg-gray-100"
+                  >
+                    <Settings className="w-4 h-4 mr-2" />
+                    Profile Settings
+                  </button>
+                  <button
+                    onClick={() => handleUserAction('logout')}
+                    className="flex items-center w-full px-4 py-2 text-sm hover:bg-gray-100"
+                  >
+                    <LogOut className="w-4 h-4 mr-2" />
+                    Logout
+                  </button>
+                  {showLogoutConfirm && (
+                    <div className="px-4 py-2 text-sm text-gray-800 border-t border-gray-200">
+                      <p className="mb-2">Are you sure you want to logout?</p>
+                      <div className="flex justify-end space-x-2">
+                        <button
+                          onClick={cancelLogout}
+                          className="px-3 py-1 text-sm text-gray-600 hover:bg-gray-100 rounded"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          onClick={confirmLogout}
+                          className="px-3 py-1 text-sm text-white bg-red-500 hover:bg-red-600 rounded"
+                        >
+                          Confirm
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            <button
+              className="relative bg-red-500 hover:bg-red-600 px-3 py-1 rounded-full transition-transform duration-200 transform hover:scale-105 shadow-md group"
+              style={{ pointerEvents: 'auto', zIndex: 10 }}
+            >
               <div className="flex items-center space-x-1">
                 <Bell className="w-4 h-4" />
                 <span className="text-xs font-medium">({alertCount})</span>
               </div>
-              <span className="absolute inset-0 rounded-full bg-red-400 opacity-0 group-hover:opacity-100 
-                            animate-ping duration-1000 group-hover:duration-1000"></span>
+              <span className="absolute inset-0 rounded-full bg-red-400 opacity-0 group-hover:opacity-100 animate-ping duration-1000"></span>
             </button>
           </div>
         </div>
 
-        {/* Mobile dropdown menu */}
         {mobileMenuOpen && (
-          <>
-            <div className="mt-4 bg-[rgba(255,255,255,0.25)] px-3 py-2 rounded-lg font-medium text-sm text-white shadow-sm">
+          <div className="mt-4">
+            <div className="bg-[rgba(255,255,255,0.25)] px-3 py-2 rounded-lg font-medium text-sm text-white shadow-sm">
               Welcome, {userName}
             </div>
-
-            <div className="mt-4 grid grid-cols-2 gap-2">
-              {mainMenuItems.map((item) => (
+            {isCollapsed ? (
+              <div className="mt-4 grid grid-cols-1 gap-2">
                 <MenuButton
-                  key={item}
-                  item={item}
-                  isActive={activeMenu === item}
+                  item={activeMenu}
+                  isActive={true}
                   onClick={handleMenuClick}
                 />
-              ))}
-              {secondaryMenuItems.map((item) => (
-                <MenuButton
-                  key={item}
-                  item={item}
-                  isActive={activeMenu === item}
-                  onClick={handleMenuClick}
-                />
-              ))}
+              </div>
+            ) : (
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                {mainMenuItems.map((item) => (
+                  <MenuButton
+                    key={item}
+                    item={item}
+                    isActive={activeMenu === item}
+                    onClick={handleMenuClick}
+                  />
+                ))}
+                {secondaryMenuItems.map((item) => (
+                  <MenuButton
+                    key={item}
+                    item={item}
+                    isActive={activeMenu === item}
+                    onClick={handleMenuClick}
+                  />
+                ))}
+              </div>
+            )}
+            <div className="mt-4 flex justify-center">
+              <button
+                onClick={toggleCollapse}
+                className="p-2 rounded-lg bg-[rgba(255,255,255,0.15)] text-white text-opacity-90 hover:bg-[rgba(255,255,255,0.20)]"
+                style={{ pointerEvents: 'auto', zIndex: 20 }}
+                title={isCollapsed ? "Expand Menu" : "Collapse Menu"}
+              >
+                {isCollapsed ? <ChevronRight className="w-5 h-5" /> : <ChevronLeft className="w-5 h-5" />}
+              </button>
             </div>
-
-            <div className="mt-4 text-sm text-white text-opacity-70 font-medium text-center">
-              smart POS
-            </div>
-          </>
+          </div>
         )}
       </div>
     </nav>
